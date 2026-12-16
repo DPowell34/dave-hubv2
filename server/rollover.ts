@@ -160,26 +160,38 @@ function daySections(top: any[]) {
 const H3 = (s: string) => ({ type: "heading_3", heading_3: { rich_text: txt(s) } });
 const TODO = (s: string) => ({ type: "to_do", to_do: { rich_text: txt(s), checked: false } });
 const NUM = () => ({ type: "numbered_list_item", numbered_list_item: { rich_text: [] } });
+const WORKOUT_SPLIT: Record<string, { label: string; exercises: string[] }> = {
+  Monday:    { label: "Chest + Abs",  exercises: ["Barbell Bench Press \u2014 4x8", "Incline Dumbbell Press \u2014 3x10", "Cable Fly \u2014 3x12", "Dips \u2014 3x10", "Hanging Leg Raise \u2014 3x15", "Plank \u2014 3x45s"] },
+  Tuesday:   { label: "Back + Abs",   exercises: ["Deadlift \u2014 4x6", "Pull-Ups \u2014 4x8", "Barbell Row \u2014 3x10", "Lat Pulldown \u2014 3x12", "Cable Crunch \u2014 3x15", "Russian Twist \u2014 3x20"] },
+  Wednesday: { label: "Legs",         exercises: ["Barbell Squat \u2014 4x8", "Romanian Deadlift \u2014 3x10", "Leg Press \u2014 3x12", "Walking Lunge \u2014 3x12/leg", "Leg Curl \u2014 3x12", "Calf Raise \u2014 4x15"] },
+  Thursday:  { label: "Chest + Back", exercises: ["Incline Barbell Press \u2014 4x8", "Weighted Pull-Ups \u2014 4x8", "Flat Dumbbell Press \u2014 3x10", "Seated Cable Row \u2014 3x10", "Push-Ups (burnout) \u2014 3xAMRAP", "Face Pulls \u2014 3x15"] },
+  Friday:    { label: "Legs + Abs",   exercises: ["Front Squat \u2014 4x8", "Bulgarian Split Squat \u2014 3x10/leg", "Hip Thrust \u2014 3x12", "Leg Extension \u2014 3x12", "Weighted Sit-Ups \u2014 3x15", "Side Plank \u2014 3x30s/side"] },
+};
 const SCHEDULE_ROWS: [string, string][] = [
   ["Time", "Activity"],
   ["06:00 - 07:00", "6:30–7:00 AM — Walk Broly"],
-  ["07:00 - 08:00", "7:15–8:15 AM — Workout"],
-  ["08:00 - 09:00", "8:00–8:30 AM — Breakfast\n8:00–9:00 AM — Prep for Day Trading"],
+  ["07:00 - 08:00", "7:00–7:30 AM — Breakfast\n7:15–8:15 AM — Workout"],
+  ["08:00 - 09:00", "8:00–9:00 AM — Prep for Day Trading"],
   ["09:00 - 10:00", ""], ["10:00 - 11:00", ""],
-  ["11:00 - 12:00", "11:30–11:45 AM — Walk Broly"],
+  ["11:00 - 12:00", "11:30–11:45 AM — Walk Broly\n11:30 AM–12:00 PM — Lunch"],
   ["12:00 - 13:00", ""], ["13:00 - 14:00", ""], ["14:00 - 15:00", ""], ["15:00 - 16:00", ""],
   ["16:00 - 17:00", "4:30–5:00 PM — Walk Broly"],
-  ["17:00 - 18:00", "5:00–5:30 PM — Dinner"],
+  ["17:00 - 18:00", "5:30–6:00 PM — Dinner"],
   ["18:00 - 19:00", ""],
   ["19:00 - 20:00", "7:30–8:00 PM — Journal Entry"],
 ];
 
-function scaffold(parts: { checklists: boolean; schedule: boolean; eod: boolean }): any[] {
+function scaffold(parts: { checklists: boolean; schedule: boolean; eod: boolean }, weekday?: string): any[] {
   const out: any[] = [];
   if (parts.checklists) {
     out.push(H3("Morning"), ...["Walk Broly / Water", "Make Bed", "Water", "Meds / Supplements", "Coffee", "Breakfast"].map(TODO));
     out.push(H3("Afternoon"), ...["Walk Broly / Water", "Lunch / Snack"].map(TODO));
     out.push(H3("Evening"), ...["Walk Broly / Water", "Dinner", "Journal Entry"].map(TODO));
+    out.push(H3("Habits"), ...["Won the morning (no snooze)", "Trained / moved the body", "Protected deep work block", "Read / studied", "Checked the numbers (money/trading)", "Kept a commitment", "Reflected before bed", "Invested in a key relationship"].map(TODO));
+    const todaysWorkout = weekday ? WORKOUT_SPLIT[weekday] : undefined;
+    if (todaysWorkout) {
+      out.push(H3("Workout"), ...todaysWorkout.exercises.map(TODO));
+    }
   }
   if (parts.schedule) {
     out.push(H3("Today's Schedule"));
@@ -259,7 +271,7 @@ async function runRollover(apply: boolean) {
     const blocks = [
       { type: "heading_1", heading_1: { rich_text: txt(today) } },
       { type: "heading_2", heading_2: { rich_text: txt("My Top Priorities for the day") } },
-      ...scaffold(parts),
+      ...scaffold(parts, today.split(",")[0].trim()),
     ];
     report.completed = { created: true, parts: Object.keys(parts) };
     if (apply) {
@@ -272,7 +284,7 @@ async function runRollover(apply: boolean) {
     report.completed = missing.length ? { created: false, added: missing } : { created: false, added: [], note: "already complete" };
     if (apply && missing.length) {
       const anchorId = todaySec.ids[todaySec.ids.length - 1]; // after the last block of today's section
-      const blocks = scaffold(parts);
+      const blocks = scaffold(parts, today.split(",")[0].trim());
       // append in one call after the anchor (scaffold is < 100 blocks)
       await notion.blocks.children.append({ block_id: pageId, after: anchorId, children: blocks });
     }
