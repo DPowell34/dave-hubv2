@@ -4,10 +4,14 @@ import * as path from "path";
 import { getNotionClient } from "../notion/client";
 import { getCalendarApi } from "../google/client";
 import { writeKeyOk } from "./daily";
+import { courseCodes, eventInPlan, eventIsFinished, finishedKeys, isCurrent, planFromTitle, type Plan, type Todo } from "./fullsail-match";
 
 /**
  * GET /api/fullsail-clean — remove completed Full Sail coursework from Google
- * Calendar based on the current "Week Plan of Action" page's checkboxes.
+ * Calendar based on the checkboxes of the current plan page(s): any page titled
+ * "... Study Plan ..." or "... Week Plan of Action ..." whose title carries a
+ * course code and a date range that covers today, e.g.
+ * "Module 1 Study Plan — CTI3561-O (Sep 28–Oct 5)". Expired plans are ignored.
  *
  *   ?apply=0 (default)  dry run
  *   ?apply=1            delete the matching calendar events (write key)
@@ -22,8 +26,9 @@ import { writeKeyOk } from "./daily";
  *
  * Per Dave's choice: completed items are marked done in Notion (the checkbox IS
  * that marker) and the matching calendar event is DELETED. Deletes go to Google
- * trash (30-day recoverable). Only events whose title contains "Full Sail" are
- * ever eligible, so nothing unrelated can be caught by a shared word like "quiz".
+ * trash (30-day recoverable). An event is deleted only when its title names the
+ * plan's course and every numbered item in it ("Lab 1.2") is checked off, and its
+ * date falls inside the plan. See fullsail-match.ts; anything unclear is kept.
  */
 
 export const fullsailRouter = Router();
@@ -34,59 +39,68 @@ const MARKER = path.join(__dirname, "..", "..", "data", "last-fullsail.txt");
 
 const plain = (rt: any[] | undefined): string => (rt || []).map((t: any) => t.plain_text).join("");
 
-/** Coursework tokens shared between a checkbox label and a calendar title. */
-function tokens(s: string): Set<string> {
-  s = (s || "").toLowerCase();
-  const out = new Set<string>();
-  if (/\blab\s*6\b/.test(s)) out.add("lab6");
-  if (/\blab\s*7\b/.test(s)) out.add("lab7");
-  if (/\bquiz\b/.test(s)) out.add("quiz");
-  if (/integrative\s*5|\b3\.2\b/.test(s)) out.add("int5");
-  if (/integrative\s*6|\b3\.3\b/.test(s)) out.add("int6");
-  if (/discussion|\b3\.4\b/.test(s)) out.add("disc");
-  if (/reading|\b3\.1\b/.test(s)) out.add("reading");
-  return out;
-}
-
-async function listChildrenDeep(notion: any, id: string, acc: any[]) {
+/**
+ * To-dos in page order, each tagged with the course it belongs to: its own label,
+ * else the nearest parent to-do that names one ("6:00–8:00 — CTI3622 Database
+ * Systems"), else none (the matcher then falls back to the plan's single course).
+ */
+async function collectTodos(notion: any, id: string, inherited: string[], acc: Todo[]) {
   let cursor: string | undefined;
   do {
     const r: any = await notion.blocks.children.list({ block_id: id, start_cursor: cursor, page_size: 100 });
     for (const b of r.results) {
-      acc.push(b);
-      if (b.has_children) await listChildrenDeep(notion, b.id, acc);
+      let courses = inherited;
+      if (b.type === "to_do") {
+        const text = plain(b.to_do.rich_text);
+        const own = courseCodes(text);
+        if (own.length) courses = own;
+        acc.push({ text, checked: !!b.to_do.checked, courses });
+      }
+      if (b.has_children && b.type !== "child_page" && b.type !== "child_database") await collectTodos(notion, b.id, courses, acc);
     }
     cursor = r.has_more ? r.next_cursor : undefined;
   } while (cursor);
 }
 
-/** The current module's "Week Plan of Action" page (most recently edited match). */
-async function findPlanPage(notion: any): Promise<string | null> {
-  try {
-    const res: any = await notion.search({ query: "Week Plan of Action", page_size: 10, sort: { direction: "descending", timestamp: "last_edited_time" } });
-    const hit = (res.results || []).find((r: any) => r.object === "page" &&
-      /week plan of action/i.test(((r.properties?.title?.title) || (r.properties?.Name?.title) || []).map((t: any) => t.plain_text).join("")));
-    return hit ? hit.id : null;
-  } catch { return null; }
+/** Every plan page whose title dates cover today. Expired plans are never used. */
+async function findCurrentPlans(notion: any, today: string): Promise<{ id: string; plan: Plan }[]> {
+  const found = new Map<string, Plan>();
+  for (const query of ["Study Plan", "Week Plan of Action"]) {
+    let cursor: string | undefined;
+    for (let page = 0; page < 3; page++) {
+      const res: any = await notion.search({ query, page_size: 50, start_cursor: cursor, filter: { property: "object", value: "page" }, sort: { direction: "descending", timestamp: "last_edited_time" } });
+      for (const r of res.results || []) {
+        if (r.archived || r.in_trash) continue;
+        const prop: any = Object.values(r.properties || {}).find((p: any) => p?.type === "title");
+        const plan = planFromTitle(plain(prop?.title), r.created_time);
+        if (plan && isCurrent(plan, today)) found.set(r.id, plan);
+      }
+      if (!res.has_more) break;
+      cursor = res.next_cursor;
+    }
+  }
+  return [...found].map(([id, plan]) => ({ id, plan }));
 }
 
 async function runClean(apply: boolean) {
   const notion = getNotionClient();
-  const planId = await findPlanPage(notion);
-  const report: any = { apply, planFound: !!planId, completedTokens: [], deleted: [], kept: [] };
-  if (!planId) { report.note = "no Week Plan of Action page found"; return report; }
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date());
+  const plans = await findCurrentPlans(notion, today);
+  const report: any = { apply, today, planFound: plans.length > 0, plans: [], deleted: [], kept: [] };
+  if (!plans.length) { report.note = "no current plan page — nothing to clean"; return report; }
 
-  // union of tokens across CHECKED to-dos
-  const blocks: any[] = [];
-  await listChildrenDeep(notion, planId, blocks);
-  const doneTokens = new Set<string>();
-  for (const b of blocks) {
-    if (b.type === "to_do" && b.to_do?.checked) for (const t of tokens(plain(b.to_do.rich_text))) doneTokens.add(t);
+  const ready: { plan: Plan; done: Set<string> }[] = [];
+  for (const { id, plan } of plans) {
+    const todos: Todo[] = [];
+    await collectTodos(notion, id, [], todos);
+    const done = plan.courses.length ? finishedKeys(plan, todos) : new Set<string>();
+    report.plans.push({ title: plan.title, start: plan.start, end: plan.end, courses: plan.courses, finished: [...done],
+      ...(plan.courses.length ? {} : { note: "no course code in the title — skipped" }) });
+    if (done.size) ready.push({ plan, done });
   }
-  report.completedTokens = [...doneTokens];
-  if (!doneTokens.size) { report.note = "nothing checked off yet"; return report; }
+  if (!ready.length) { report.note = "nothing checked off in the current plan(s)"; return report; }
 
-  // upcoming Full Sail events (today .. +16 days)
+  // Events from today to +16 days. eventInPlan() below narrows this to each plan's own dates.
   const cal = getCalendarApi();
   const now = new Date();
   const timeMin = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
@@ -95,10 +109,10 @@ async function runClean(apply: boolean) {
 
   for (const e of ev.data.items || []) {
     const title = e.summary || "";
-    if (!/full sail/i.test(title)) continue;                 // safety: only Full Sail events
-    const evTokens = tokens(title);
-    const match = [...evTokens].some((t) => doneTokens.has(t));
+    if (!courseCodes(title).length) continue;                // only events that name a Full Sail course
     const when = e.start?.dateTime || e.start?.date || "";
+    const day = e.start?.date || (when ? new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(when)) : "");
+    const match = !!day && ready.some(({ plan, done }) => eventInPlan(day, plan) && eventIsFinished(title, plan, done));
     if (!match) { report.kept.push(`${when} ${title}`); continue; }
     if (apply) {
       try { await cal.events.delete({ calendarId: "primary", eventId: e.id }); report.deleted.push(`${when} ${title}`); }

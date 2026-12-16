@@ -266,13 +266,17 @@ Guardrails that must stay:
 
 ## Full Sail Saturday cleanup
 
-`server/fullsail.ts` → `src/routes/fullsail.ts`. `GET /api/fullsail-clean` (dry-run default;
-`?apply=1` needs the write key). Every Saturday ~05:30 ET it reads the current "Week Plan of
-Action" page's checkboxes and deletes the matching Full Sail Google Calendar events for items
-checked off. Token match (lab6/lab7/quiz/int5/int6/disc/reading); **only events whose title
-contains "Full Sail" are ever eligible**, so a shared word can't catch an unrelated event.
-Completed items stay marked done in Notion (the checkbox is the marker); only the calendar
-event is removed (Google trash, 30-day recoverable).
+`server/fullsail.ts` → `src/routes/fullsail.ts` and `server/fullsail-match.ts` →
+`src/routes/fullsail-match.ts` (deploy both). `GET /api/fullsail-clean` (dry-run default;
+`?apply=1` needs the write key). Every Saturday ~05:30 ET it reads every **current** plan page
+and deletes the calendar events for items checked off there.
+
+A plan page counts only if its title has "Study Plan" or "Week Plan of Action", a course code,
+and a date range covering today: `Module 1 Study Plan — CTI3561-O (Sep 28–Oct 5)`. Expired
+plans are ignored. An event is deleted only if its title names that course, every numbered item
+in it ("Lab 1.2") is checked off, and it falls inside the plan's dates. Generic words like
+"quiz" or "reading" never match on their own, and anything unclear is kept. Deletes go to
+Google trash (30-day recoverable).
 
 The **Full Sail portal can't be read by the cron** — it's behind Dave's login and needs the
 Chrome extension driving his live browser. Sync the portal into the checkboxes interactively
