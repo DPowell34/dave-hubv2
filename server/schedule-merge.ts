@@ -2,6 +2,7 @@ import { Router } from "express";
 import { getNotionClient } from "../notion/client";
 import { getCalendarApi } from "../google/client";
 import { config } from "../config";
+import { writeKeyOk } from "./daily";
 
 /**
  * GET /api/schedule-merge — two-way merge between the Master Planner
@@ -229,6 +230,8 @@ scheduleMergeRouter.get("/api/schedule-merge", async (req, res) => {
     typeof req.query.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
       ? req.query.date
       : new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date());
+  // Public route: calendar titles for today only. Any other date needs the write key.
+  if (dateIso !== new Date().toLocaleDateString("en-CA", { timeZone: TZ }) && !writeKeyOk(req)) { res.status(403).json({ error: "today_only" }); return; }
 
   try {
     const notion = getNotionClient();
