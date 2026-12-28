@@ -26,7 +26,7 @@ import { writeKeyOk } from "./daily";
  *   off a heuristic text match is not a risk worth taking.
  * - All-day events have no hour and cannot land in an hourly table: reported as
  *   skipped, never written.
- * - The table only has rows for the hours it defines (currently 06:00–20:00).
+ * - The table only has rows for the hours it defines (currently 05:00–20:00).
  *   Google events outside that range are reported as skipped rather than
  *   silently dropped.
  */

@@ -3014,9 +3014,10 @@ function plWorkoutForISO(iso){
   const d = new Date(iso+"T00:00:00");
   return PL_WORKOUT_SPLIT[d.getDay()] || null;
 }
-const PL_HOURS = Array.from({length:16},(_,i)=>i+6);
+const PL_HOURS = Array.from({length:17},(_,i)=>i+5);
 const PL_DEFAULT_SCHEDULE = {
-   6:"6:30–7:00 AM — Walk Broly",
+   5:"5:30–6:00 AM — Walk Broly",
+   6:"",
    7:"7:15–8:15 AM — Workout",
    8:"8:00–8:30 AM — Breakfast",
    9:"", 10:"",

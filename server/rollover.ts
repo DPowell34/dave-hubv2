@@ -170,7 +170,8 @@ const WORKOUT_SPLIT: Record<string, { label: string; exercises: string[] }> = {
 };
 const SCHEDULE_ROWS: [string, string][] = [
   ["Time", "Activity"],
-  ["06:00 - 07:00", "6:30–7:00 AM — Walk Broly"],
+  ["05:00 - 06:00", "5:30–6:00 AM — Walk Broly"],
+  ["06:00 - 07:00", ""],
   ["07:00 - 08:00", "7:00–7:30 AM — Breakfast\n7:15–8:15 AM — Workout"],
   ["08:00 - 09:00", ""],
   ["09:00 - 10:00", ""], ["10:00 - 11:00", ""],
