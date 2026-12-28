@@ -132,7 +132,7 @@ dailyRouter.get("/api/daily", async (_req, res) => {
       return;
     }
 
-    const checks: Record<string, { t: string; d: boolean }[]> = { morning: [], afternoon: [], evening: [] };
+    const checks: Record<string, { t: string; d: boolean }[]> = { morning: [], afternoon: [], evening: [], habits: [], workout: [] };
     const review: any = {
       highlight: "", enjoyed: ["", "", ""], notEnjoyed: ["", "", ""],
       challenges: ["", "", ""], changes: ["", "", ""], notes: "",
@@ -154,7 +154,7 @@ dailyRouter.get("/api/daily", async (_req, res) => {
 
       if (type?.startsWith("heading_")) {
         const h = plain(b[type]?.rich_text).trim().toLowerCase();
-        if (!inReview && (h === "morning" || h === "afternoon" || h === "evening")) {
+        if (!inReview && (h === "morning" || h === "afternoon" || h === "evening" || h === "habits" || h === "workout")) {
           part = h; field = null;
           continue;
         }
@@ -253,7 +253,7 @@ function indexToday(blocks: any[]) {
     }
     if (type?.startsWith("heading_")) {
       const h = norm(plain(b[type]?.rich_text));
-      if (!inReview && (h === "morning" || h === "afternoon" || h === "evening")) { part = h; field = null; continue; }
+      if (!inReview && (h === "morning" || h === "afternoon" || h === "evening" || h === "habits" || h === "workout")) { part = h; field = null; continue; }
       if (inReview) {
         if (h.startsWith("highlight")) { wantHighlight = true; field = null; continue; }
         field = REVIEW_HEADINGS[h] ?? null;
@@ -310,7 +310,7 @@ dailyRouter.post("/api/daily", async (req, res) => {
 
     // ── checklists ──
     const checks = req.body?.checks || {};
-    for (const part of ["morning", "afternoon", "evening"]) {
+    for (const part of ["morning", "afternoon", "evening", "habits", "workout"]) {
       for (const item of checks[part] || []) {
         const hit = idx.todos.get(`${part}|${norm(item.t)}`);
         if (!hit) { skipped.push(`${part}/${item.t}: no matching to-do in Notion`); continue; }

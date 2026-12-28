@@ -35,6 +35,7 @@ import { writeKeyOk } from "./daily";
  * SDK's strict request types cleanly, and the codebase already works this way.
  */
 
+export { archiveYearPage };
 export const rolloverRouter = Router();
 
 const ALLOWED_ORIGIN = "https://romeobravos.net";
@@ -132,13 +133,13 @@ async function appendInBatches(notion: any, parentId: string, blocks: any[]) {
 }
 
 /** Resolve Archive → 2026 page id, dynamically with a known fallback. */
-async function archiveYearPage(notion: any, pageId: string): Promise<string | null> {
+// Archive may sit inside a toggle on the page, so fall back to its fixed id.
+const ARCHIVE_PAGE = "22597010-90f0-82e8-ba0f-81752895ce19";
+async function archiveYearPage(notion: any, pageId: string, year: string): Promise<string | null> {
   const KNOWN = "39397010-90f0-8112-ad36-f15396173cab";
   try {
     const archive = (await listChildren(notion, pageId)).find((b: any) => b.type === "child_page" && /archive/i.test(b.child_page?.title || ""));
-    if (!archive) return KNOWN;
-    const year = String(new Date().toLocaleDateString("en-US", { year: "numeric", timeZone: TZ }));
-    const yearPage = (await listChildren(notion, archive.id)).find((b: any) => b.type === "child_page" && (b.child_page?.title || "").trim() === year);
+    const yearPage = (await listChildren(notion, archive ? archive.id : ARCHIVE_PAGE)).find((b: any) => b.type === "child_page" && (b.child_page?.title || "").trim() === year);
     return yearPage ? yearPage.id : KNOWN;
   } catch { return KNOWN; }
 }
@@ -171,9 +172,9 @@ const SCHEDULE_ROWS: [string, string][] = [
   ["Time", "Activity"],
   ["06:00 - 07:00", "6:30–7:00 AM — Walk Broly"],
   ["07:00 - 08:00", "7:00–7:30 AM — Breakfast\n7:15–8:15 AM — Workout"],
-  ["08:00 - 09:00", "8:00–9:00 AM — Prep for Day Trading"],
+  ["08:00 - 09:00", ""],
   ["09:00 - 10:00", ""], ["10:00 - 11:00", ""],
-  ["11:00 - 12:00", "11:30–11:45 AM — Walk Broly\n11:30 AM–12:00 PM — Lunch"],
+  ["11:00 - 12:00", "11:30 AM–12:00 PM — Lunch"],
   ["12:00 - 13:00", ""], ["13:00 - 14:00", ""], ["14:00 - 15:00", ""], ["15:00 - 16:00", ""],
   ["16:00 - 17:00", "4:30–5:00 PM — Walk Broly"],
   ["17:00 - 18:00", "5:30–6:00 PM — Dinner"],
@@ -225,16 +226,16 @@ async function runRollover(apply: boolean) {
   const top = await listChildren(notion, pageId);
   const byId = new Map<string, any>(top.map((b: any) => [b.id, b]));
   const sections = daySections(top);
-  const archiveDest = await archiveYearPage(notion, pageId);
 
   const report: any = { today, apply, archived: [], archiveErrors: [], completed: null, note: "" };
 
   // 1) archive every day section that isn't today
   for (const sec of sections) {
     if (sec.date === today) continue;
-    if (!apply) { report.archived.push(`${sec.date} (would archive → 2026, ${sec.ids.length} blocks)`); continue; }
+    if (!apply) { report.archived.push(`${sec.date} (would archive → ${sec.date.slice(-4)}, ${sec.ids.length} blocks)`); continue; }
     try {
-      if (!archiveDest) throw new Error("Archive → 2026 page not found");
+      const archiveDest = await archiveYearPage(notion, pageId, sec.date.slice(-4)); // file by the entry's own year
+      if (!archiveDest) throw new Error("Archive year page not found");
       // Label the archived day with its own date, then copy everything under it
       // (skip ids[0], the original date heading, since we relabel it here).
       const dayBlocks: any[] = [{ type: "divider", divider: {} }, { type: "heading_2", heading_2: { rich_text: txt(sec.date) } }];
@@ -248,7 +249,7 @@ async function runRollover(apply: boolean) {
       if (!landed) throw new Error("archived copy not found after append — leaving original in place");
 
       for (const id of sec.ids) await notion.blocks.delete({ block_id: id }); // trash, recoverable
-      report.archived.push(`${sec.date} — archived → 2026 and removed from main (${sec.ids.length} blocks)`);
+      report.archived.push(`${sec.date} — archived → ${sec.date.slice(-4)} and removed from main (${sec.ids.length} blocks)`);
     } catch (e: any) {
       report.archiveErrors.push(`${sec.date}: ${String(e?.message || e).slice(0, 160)}`);
     }

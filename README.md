@@ -20,6 +20,9 @@ Two things to know before you touch anything:
 
 - The file is committed as **`dave-hubv2.html`** but nginx serves the doc root's
   **`index.html`**. Deploy it under that name — renaming it on the server takes the site down.
+- **As of 2026-12-28 the live file is about 400 lines ahead of this repo again.** Deploying
+  `dave-hubv2.html` from here would remove live features. Edit the live file in place, or bring
+  it back into the repo first. The live site now needs a login, so a plain `curl` gets a 401.
 - Check the live file is not ahead of this repo before editing. It has been before: as of
   2026-07-16 the repo was 575 lines behind live and was missing the entire Command Center
   screen. `curl -s https://romeobravos.net > live.html && diff live.html dave-hubv2.html`
@@ -145,13 +148,16 @@ Google-only events into the table. `?apply=0` is a dry run — use it before any
 `/opt/master-planner-sync/src/routes/command-center.ts` and is mounted from that service's
 `src/index.ts`. It returns `{ importantDates, priorities, revenue }`.
 
-That service is **TypeScript** — edit `src/`, build, then restart:
+That service is **TypeScript** and runs in the **`dptc-mps` Docker container** (compose project in
+`/opt/docker-stack`, with `/opt/master-planner-sync` mounted in). Edit `src/`, build, then restart
+the container. Do **not** start the old `master-planner-sync` systemd unit: it is disabled, and
+starting it would run a second copy of the sync.
 
 ```bash
 cd /opt/master-planner-sync
 export NODE_OPTIONS=--max-old-space-size=1600   # tsc OOMs on this t3.small without it
 ./node_modules/.bin/tsc -p tsconfig.json        # build BEFORE restarting
-systemctl restart master-planner-sync
+docker restart dptc-mps
 ```
 
 Build before restarting, always: if the build fails the running service is untouched.
@@ -229,6 +235,10 @@ Rotate by editing `.env` and restarting the service; each device then re-pastes 
 
 ## Categories always have a database
 
+The category databases live in Notion under Today → Archive → "Dave's Hub data — do not move or
+delete". The "Master Planner" connection only sees pages under Today, so moving them elsewhere makes
+Browse lose them (`object_not_found` in the `dptc-mps` logs).
+
 `POST /api/categories/ensure` creates a Notion database for any hub category that lacks one.
 The client calls it on every Browse open and immediately after a category is created in
 Settings, so a new category is syncable at once rather than stranding its entries on one
@@ -249,7 +259,8 @@ device. Requires `HUB_WRITE_KEY`.
 
 `server/rollover.ts` → `src/routes/rollover.ts`. `GET /api/rollover` (dry-run default;
 `?apply=1` needs the write key). Each Master Planner day is a `heading_1`
-("Saturday, July 18, 2026"). The job **archives every non-today day** into Archive → 2026
+("Saturday, July 18, 2026"). The job **archives every non-today day** into Archive → that day's own year
+(the year page, e.g. "2027", must exist; otherwise it falls back to 2026)
 and **completes today additively** — fills whichever of the Morning/Afternoon/Evening
 checklists, Today's Schedule table, and End of Day Review are missing, without touching
 priorities; creates the whole day from the template if none exists. It runs itself hourly
